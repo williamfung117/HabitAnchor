@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from src.core.config import load_config
+from src.core.paths import get_config_paths, get_ui_state_path
 from src.core.storage import HabitStateStore
 from src.tray.system_tray import SystemTrayController
 from src.ui.app_window import HabitAnchorApp
@@ -24,9 +24,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    config = load_config()
+    config_path, example_path = get_config_paths()
+    config = load_config(config_path=config_path, example_path=example_path)
     store = HabitStateStore(config)
-    ui_state_store = UIStateStore(Path("data/ui_state.json"))
+    ui_state_store = UIStateStore(get_ui_state_path())
 
     tray_holder: dict[str, SystemTrayController | None] = {"tray": None}
 

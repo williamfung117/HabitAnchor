@@ -1,0 +1,57 @@
+{
+  "day_reset_time": "04:00",
+  "min_core_tasks_for_silent": 3,
+  "topmost_seconds": 3,
+  "snooze_minutes": 15,
+  "paths": {
+    "state_file_path": "./data/habits_state.json",
+    "archive_file_path": "./data/history_archive.json"
+  },
+  "immediate_tasks": [
+    {
+      "id": "typing_practice",
+      "title": "中英文打字練習",
+      "urls": [
+        "https://monkeytype.com"
+      ]
+    },
+    {
+      "id": "check_emails",
+      "title": "巡檢三大信箱 (Yahoo / Gmail / Outlook)",
+      "urls": [
+        "https://mail.yahoo.com",
+        "https://mail.google.com",
+        "https://outlook.live.com"
+      ]
+    },
+    {
+      "id": "gaming_news",
+      "title": "閱讀英文遊戲新聞",
+      "urls": [
+        "https://www.ign.com"
+      ]
+    }
+  ],
+  "offline_tasks": [
+    {
+      "id": "quick_review",
+      "title": "5 分鐘溫習",
+      "timer_minutes": 5
+    },
+    {
+      "id": "quick_workout",
+      "title": "10 分鐘運動",
+      "timer_minutes": 10
+    },
+    {
+      "id": "offline_habit_3",
+      "title": "每日閱讀 / 筆記",
+      "timer_minutes": null
+    },
+    {
+      "id": "offline_habit_4",
+      "title": "睡前整理與補水",
+      "timer_minutes": null
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+# --- User Private Configuration & Local Data (NEVER COMMIT) ---
+config.json
+data/
+
+# --- Python Virtual Environments ---
+.venv/
+venv/
+env/
+
+# --- Python Bytecode & Caches ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- PyInstaller Build Artifacts ---
+build/
+dist/
+*.spec
+
+# --- IDE & OS Metadata ---
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db

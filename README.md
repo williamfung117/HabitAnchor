@@ -21,3 +21,10 @@ python main.py
 - `config.example.json` is the public template committed to Git.
 - On first run, HabitAnchor copies `config.example.json` to `config.json` (which is excluded by `.gitignore`).
 - Customize `paths.state_file_path` in your local `config.json` to point to a cloud-synced folder (such as Google Drive or iCloud Drive) if you want lightweight cross-device status syncing (`< 1 KB`).
+
+## Roadmap (v1.1+)
+
+- Visual settings panel for customizing task labels, URLs, typography, colors, and capsule shape.
+- Subtle micro-interaction visual feedback on task completion and state transitions.
+- User-customizable multilingual motivational quotes (stored locally via ignored config/quotes files to keep the public repo copyright-safe).
+

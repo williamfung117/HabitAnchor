@@ -37,6 +37,7 @@ CAPSULE_WIDTH = 152
 CAPSULE_HEIGHT = 44
 DRAG_THRESHOLD_PX = 5
 SLEEP_POLL_INTERVAL_MS = 30_000
+SYNC_POLL_INTERVAL_MS = 5_000
 
 
 class HabitAnchorApp(ctk.CTk):
@@ -64,6 +65,8 @@ class HabitAnchorApp(ctk.CTk):
         self._topmost_job: str | None = None
         self._sleep_poll_job: str | None = None
         self._snooze_job: str | None = None
+        self._sync_poll_job: str | None = None
+        self._last_state_mtime_ns: int | None = self.store.get_state_mtime_ns()
         self._drag_origin: tuple[int, int] = (0, 0)
         self._drag_moved: bool = False
         self._card_opened_at: tuple[int, int] | None = None
@@ -337,6 +340,8 @@ class HabitAnchorApp(ctk.CTk):
             self._topmost_job = self.after(
                 max(0, self.app_config.topmost_seconds) * 1000, self._release_topmost
             )
+            self._last_state_mtime_ns = self.store.get_state_mtime_ns()
+            self._schedule_sync_poll()
 
         elif target == WindowMode.CAPSULE:
             self.card_frame.pack_forget()
@@ -355,6 +360,8 @@ class HabitAnchorApp(ctk.CTk):
             self.geometry(f"{CAPSULE_WIDTH}x{CAPSULE_HEIGHT}+{x}+{y}")
             self.deiconify()
             self.attributes("-topmost", True)
+            self._last_state_mtime_ns = self.store.get_state_mtime_ns()
+            self._schedule_sync_poll()
 
         elif target == WindowMode.SLEEPING:
             self._set_capsule_transparency(False)
@@ -405,8 +412,26 @@ class HabitAnchorApp(ctk.CTk):
         else:
             self._schedule_sleep_poll()
 
+    def _schedule_sync_poll(self) -> None:
+        """Check local file mtime every 5s so mobile cloud edits reflect immediately."""
+        self._sync_poll_job = self.after(SYNC_POLL_INTERVAL_MS, self._check_external_sync)
+
+    def _check_external_sync(self) -> None:
+        self._sync_poll_job = None
+        if self.window_mode == WindowMode.SLEEPING:
+            return
+        current_mtime = self.store.get_state_mtime_ns()
+        if current_mtime is not None and current_mtime != self._last_state_mtime_ns:
+            self.habit_state = self.store.sync_external_changes()
+            self._last_state_mtime_ns = self.store.get_state_mtime_ns()
+            self._sync_ui_from_state()
+            if not self.store.should_show_window(self.habit_state, force=False):
+                self.transition_to(WindowMode.SLEEPING)
+                return
+        self._schedule_sync_poll()
+
     def _cancel_timers(self) -> None:
-        for attr in ("_topmost_job", "_sleep_poll_job", "_snooze_job"):
+        for attr in ("_topmost_job", "_sleep_poll_job", "_snooze_job", "_sync_poll_job"):
             job = getattr(self, attr)
             if job is not None:
                 self.after_cancel(job)
@@ -447,6 +472,7 @@ class HabitAnchorApp(ctk.CTk):
 
     def _on_toggle_task(self, task_id: str) -> None:
         self.habit_state = self.store.toggle_task(task_id)
+        self._last_state_mtime_ns = self.store.get_state_mtime_ns()
         self._sync_ui_from_state()
         if (
             task_id in {t.id for t in self.app_config.immediate_tasks}

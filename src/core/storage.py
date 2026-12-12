@@ -21,6 +21,8 @@ class HabitState:
     streak_days: int = 0
     last_completed_date: str | None = None
     updated_at: str = ""
+    core_progress: str = "0/3"
+    remaining_core_titles: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -29,6 +31,8 @@ class HabitState:
             "streak_days": self.streak_days,
             "last_completed_date": self.last_completed_date,
             "updated_at": self.updated_at,
+            "core_progress": self.core_progress,
+            "remaining_core_titles": list(self.remaining_core_titles),
         }
 
     @classmethod
@@ -39,6 +43,8 @@ class HabitState:
             streak_days=int(data.get("streak_days", 0)),
             last_completed_date=data.get("last_completed_date"),
             updated_at=str(data.get("updated_at", "")),
+            core_progress=str(data.get("core_progress", "0/3")),
+            remaining_core_titles=list(data.get("remaining_core_titles", [])),
         )
 
 
@@ -78,13 +84,39 @@ class HabitStateStore:
             return True
         return self.count_completed_core_tasks(state) < self.config.min_core_tasks_for_silent
 
+    def get_state_mtime_ns(self) -> int | None:
+        """Return local modification timestamp of habits_state.json for zero-network change detection."""
+        state_path = self.config.paths.state_file_path
+        if not state_path.exists():
+            return None
+        try:
+            return state_path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _read_existing_state(self, state_path: Path) -> HabitState | None:
+        """Read habits_state.json safely; return None if file is empty or malformed."""
+        if not state_path.exists():
+            return None
+        try:
+            raw_text = state_path.read_text(encoding="utf-8").strip()
+            if not raw_text:
+                return None
+            data = json.loads(raw_text)
+            if not isinstance(data, dict) or "logical_date" not in data:
+                return None
+            return HabitState.from_dict(data)
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
     def load_or_rollover(self, now: datetime | None = None) -> HabitState:
-        """Load current state; if logical day changed, archive yesterday and reset."""
+        """Load current state; if missing/empty or logical day changed, initialize or rollover."""
         current_dt = now if now is not None else datetime.now()
         today_str = get_logical_date_str(now=current_dt, reset_time_str=self.config.day_reset_time)
         state_path = self.config.paths.state_file_path
 
-        if not state_path.exists():
+        existing = self._read_existing_state(state_path)
+        if existing is None:
             fresh = HabitState(
                 logical_date=today_str,
                 completed_ids=[],
@@ -92,11 +124,18 @@ class HabitStateStore:
                 last_completed_date=None,
                 updated_at=current_dt.isoformat(timespec="seconds"),
             )
+            self._enrich_mobile_fields(fresh)
             self._save_state(fresh)
             return fresh
 
-        existing = HabitState.from_dict(json.loads(state_path.read_text(encoding="utf-8")))
         if existing.logical_date == today_str:
+            before = existing.to_dict()
+            existing.completed_ids = list(dict.fromkeys(existing.completed_ids))
+            self._recalculate_streak_for_today(existing)
+            self._enrich_mobile_fields(existing)
+            if existing.to_dict() != before:
+                existing.updated_at = current_dt.isoformat(timespec="seconds")
+                self._save_state(existing)
             return existing
 
         # Archive the previous logical day locally before resetting slim cloud state
@@ -117,8 +156,25 @@ class HabitStateStore:
             last_completed_date=existing.last_completed_date,
             updated_at=current_dt.isoformat(timespec="seconds"),
         )
+        self._enrich_mobile_fields(rolled)
         self._save_state(rolled)
         return rolled
+
+    def sync_external_changes(self, now: datetime | None = None) -> HabitState:
+        """Reconcile edits synced from mobile (recalculate streak & mobile summary fields)."""
+        current_dt = now if now is not None else datetime.now()
+        state = self.load_or_rollover(now=current_dt)
+        before = state.to_dict()
+
+        # Deduplicate completed_ids while preserving order
+        state.completed_ids = list(dict.fromkeys(state.completed_ids))
+        self._recalculate_streak_for_today(state)
+        self._enrich_mobile_fields(state)
+
+        if state.to_dict() != before:
+            state.updated_at = current_dt.isoformat(timespec="seconds")
+            self._save_state(state)
+        return state
 
     def toggle_task(self, task_id: str, now: datetime | None = None) -> HabitState:
         """Toggle a task's completion status for the current logical day and persist."""
@@ -131,6 +187,7 @@ class HabitStateStore:
             state.completed_ids.append(task_id)
 
         self._recalculate_streak_for_today(state)
+        self._enrich_mobile_fields(state)
         state.updated_at = current_dt.isoformat(timespec="seconds")
         self._save_state(state)
         return state
@@ -170,6 +227,17 @@ class HabitStateStore:
         records = [r for r in records if r.get("logical_date") != old_state.logical_date]
         records.append(new_record)
         _atomic_write_json(self.config.paths.archive_file_path, {"records": records}, compact=False)
+
+    def _enrich_mobile_fields(self, state: HabitState) -> None:
+        """Populate human-friendly summary fields for iOS Shortcuts / Android MacroDroid."""
+        done_core = self.count_completed_core_tasks(state)
+        target_core = self.config.min_core_tasks_for_silent
+        state.core_progress = f"{done_core}/{target_core}"
+        state.remaining_core_titles = [
+            task.title
+            for task in self.config.immediate_tasks
+            if task.id not in state.completed_ids
+        ]
 
     def _save_state(self, state: HabitState) -> None:
         _atomic_write_json(self.config.paths.state_file_path, state.to_dict(), compact=True)

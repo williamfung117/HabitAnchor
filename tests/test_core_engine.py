@@ -117,3 +117,52 @@ class TestHabitStateStore:
         day3 = datetime(2026, 12, 14, 9, 0)
         rolled = store.load_or_rollover(now=day3)
         assert rolled.streak_days == 0
+
+    def test_empty_state_file_recovers_gracefully(self, tmp_path: Path) -> None:
+        store = self._make_store(tmp_path)
+        state_path = store.config.paths.state_file_path
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text("", encoding="utf-8")
+
+        state = store.load_or_rollover(now=datetime(2026, 12, 12, 10, 0))
+        assert state.logical_date == "2026-12-12"
+        assert state.core_progress == "0/3"
+        assert len(state.remaining_core_titles) == 3
+
+    def test_external_mobile_edit_persists_updated_progress_even_before_goal_met(self, tmp_path: Path) -> None:
+        store = self._make_store(tmp_path)
+        now = datetime(2026, 12, 12, 10, 0)
+        store.toggle_task("check_emails", now=now)
+
+        # Simulate iOS Shortcut adding 2nd task without updating core_progress/remaining_core_titles
+        state_path = store.config.paths.state_file_path
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        raw["completed_ids"] = ["check_emails", "typing_practice"]
+        state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        synced = store.sync_external_changes(now=now)
+        assert synced.core_progress == "2/3"
+        assert synced.remaining_core_titles == ["閱讀英文遊戲新聞"]
+
+        # Verify updated summary was written back to disk for iOS Shortcut A to read
+        on_disk = json.loads(state_path.read_text(encoding="utf-8"))
+        assert on_disk["core_progress"] == "2/3"
+        assert on_disk["remaining_core_titles"] == ["閱讀英文遊戲新聞"]
+
+    def test_external_mobile_edit_reconciles_streak_and_stays_under_1kb(self, tmp_path: Path) -> None:
+        store = self._make_store(tmp_path)
+        now = datetime(2026, 12, 12, 10, 0)
+        store.load_or_rollover(now=now)
+
+        # Simulate iOS Shortcuts / Android MacroDroid adding all 3 core IDs without updating streak
+        state_path = store.config.paths.state_file_path
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        raw["completed_ids"] = ["typing_practice", "check_emails", "gaming_news"]
+        state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        synced = store.sync_external_changes(now=now)
+        assert synced.streak_days == 1
+        assert synced.core_progress == "3/3"
+        assert synced.remaining_core_titles == []
+        assert state_path.stat().st_size < 1024
+

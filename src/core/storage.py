@@ -138,6 +138,10 @@ class HabitStateStore:
                 self._save_state(existing)
             return existing
 
+        # Reconcile previous day first in case mobile finished tasks while PC was offline
+        existing.completed_ids = list(dict.fromkeys(existing.completed_ids))
+        self._recalculate_streak_for_today(existing)
+
         # Archive the previous logical day locally before resetting slim cloud state
         self._append_to_archive(existing)
 

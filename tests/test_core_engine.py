@@ -149,6 +149,41 @@ class TestHabitStateStore:
         assert on_disk["core_progress"] == "2/3"
         assert on_disk["remaining_core_titles"] == ["閱讀英文遊戲新聞"]
 
+    def test_mobile_completion_while_pc_offline_preserves_and_increments_streak_on_rollover(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._make_store(tmp_path)
+        state_path = store.config.paths.state_file_path
+
+        # Day 1 (Dec 12): completed on PC -> streak 1
+        day1 = datetime(2026, 12, 12, 10, 0)
+        store.toggle_task("typing_practice", now=day1)
+        store.toggle_task("check_emails", now=day1)
+        store.toggle_task("gaming_news", now=day1)
+
+        # Day 2 (Dec 13): PC boots and rolls over (streak still 1, completed_ids [])
+        day2_morning = datetime(2026, 12, 13, 9, 0)
+        store.load_or_rollover(now=day2_morning)
+
+        # Later on Day 2, PC is OFF; user finishes all 3 core tasks on iPhone
+        # (iOS Shortcut only writes completed_ids, not streak_days/last_completed_date)
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+        raw["completed_ids"] = ["typing_practice", "check_emails", "gaming_news"]
+        state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+        # Day 3 (Dec 14): PC boots -> must credit Day 2 (streak becomes 2), NOT reset to 0!
+        day3_morning = datetime(2026, 12, 14, 9, 0)
+        rolled = store.load_or_rollover(now=day3_morning)
+        assert rolled.logical_date == "2026-12-14"
+        assert rolled.streak_days == 2
+        assert rolled.last_completed_date == "2026-12-13"
+
+        # Completing Day 3 -> streak becomes 3!
+        store.toggle_task("typing_practice", now=day3_morning)
+        store.toggle_task("check_emails", now=day3_morning)
+        day3_done = store.toggle_task("gaming_news", now=day3_morning)
+        assert day3_done.streak_days == 3
+
     def test_external_mobile_edit_reconciles_streak_and_stays_under_1kb(self, tmp_path: Path) -> None:
         store = self._make_store(tmp_path)
         now = datetime(2026, 12, 12, 10, 0)

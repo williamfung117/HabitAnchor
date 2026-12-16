@@ -184,6 +184,50 @@ class TestHabitStateStore:
         day3_done = store.toggle_task("gaming_news", now=day3_morning)
         assert day3_done.streak_days == 3
 
+    def test_mobile_self_rollover_with_prev_day_preserves_today_and_credits_yesterday(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._make_store(tmp_path)
+        state_path = store.config.paths.state_file_path
+
+        # Day 1 (Dec 13): completed on PC -> streak 1
+        day1 = datetime(2026, 12, 13, 10, 0)
+        store.toggle_task("typing_practice", now=day1)
+        store.toggle_task("check_emails", now=day1)
+        store.toggle_task("gaming_news", now=day1)
+
+        # Day 2 (Dec 14) finished on iPhone while PC was off; then on Day 3 (Dec 15) morning,
+        # iPhone detects new logical day, stashes Day 2 in prev_day, and records 1 new check-in
+        # (also testing iOS Shortcuts serializing a 1-item list as a plain string!).
+        mobile_payload = {
+            "logical_date": "2026-12-15",
+            "completed_ids": "typing_practice",
+            "streak_days": 1,
+            "last_completed_date": "2026-12-13",
+            "prev_day": {
+                "logical_date": "2026-12-14",
+                "completed_ids": ["typing_practice", "check_emails", "gaming_news"],
+            },
+        }
+        state_path.write_text(json.dumps(mobile_payload), encoding="utf-8")
+
+        # Day 3 evening: PC finally boots!
+        day3_evening = datetime(2026, 12, 15, 18, 30)
+        state = store.load_or_rollover(now=day3_evening)
+
+        assert state.logical_date == "2026-12-15"
+        assert state.completed_ids == ["typing_practice"]
+        assert state.core_progress == "1/3"
+        assert state.streak_days == 2
+        assert state.last_completed_date == "2026-12-14"
+        assert state.prev_day is None
+
+        archive = store.load_archive()
+        assert any(r["logical_date"] == "2026-12-14" and r["goal_met"] is True for r in archive)
+        on_disk = json.loads(state_path.read_text(encoding="utf-8"))
+        assert "prev_day" not in on_disk
+        assert state_path.stat().st_size < 1024
+
     def test_external_mobile_edit_reconciles_streak_and_stays_under_1kb(self, tmp_path: Path) -> None:
         store = self._make_store(tmp_path)
         now = datetime(2026, 12, 12, 10, 0)

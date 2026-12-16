@@ -14,6 +14,18 @@ from src.core.config import AppConfig
 from src.core.time_engine import get_logical_date_str
 
 
+def _normalize_id_list(raw: Any) -> list[str]:
+    """Normalize completed_ids from JSON arrays or single-item strings (iOS Shortcuts quirk)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        return [stripped] if stripped else []
+    if isinstance(raw, list):
+        return [str(item).strip() for item in raw if str(item).strip()]
+    return []
+
+
 @dataclass
 class HabitState:
     logical_date: str
@@ -23,9 +35,10 @@ class HabitState:
     updated_at: str = ""
     core_progress: str = "0/3"
     remaining_core_titles: list[str] = field(default_factory=list)
+    prev_day: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "logical_date": self.logical_date,
             "completed_ids": list(self.completed_ids),
             "streak_days": self.streak_days,
@@ -34,17 +47,23 @@ class HabitState:
             "core_progress": self.core_progress,
             "remaining_core_titles": list(self.remaining_core_titles),
         }
+        if self.prev_day is not None:
+            payload["prev_day"] = self.prev_day
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HabitState:
+        raw_prev = data.get("prev_day")
+        prev_day = raw_prev if isinstance(raw_prev, dict) and "logical_date" in raw_prev else None
         return cls(
             logical_date=str(data["logical_date"]),
-            completed_ids=list(data.get("completed_ids", [])),
+            completed_ids=_normalize_id_list(data.get("completed_ids")),
             streak_days=int(data.get("streak_days", 0)),
             last_completed_date=data.get("last_completed_date"),
             updated_at=str(data.get("updated_at", "")),
             core_progress=str(data.get("core_progress", "0/3")),
             remaining_core_titles=list(data.get("remaining_core_titles", [])),
+            prev_day=prev_day,
         )
 
 
@@ -128,12 +147,15 @@ class HabitStateStore:
             self._save_state(fresh)
             return fresh
 
+        # If mobile rolled over while PC was offline, reconcile & archive its stashed prev_day first
+        prev_day_processed = self._consume_mobile_prev_day(existing)
+
         if existing.logical_date == today_str:
             before = existing.to_dict()
             existing.completed_ids = list(dict.fromkeys(existing.completed_ids))
             self._recalculate_streak_for_today(existing)
             self._enrich_mobile_fields(existing)
-            if existing.to_dict() != before:
+            if prev_day_processed or existing.to_dict() != before:
                 existing.updated_at = current_dt.isoformat(timespec="seconds")
                 self._save_state(existing)
             return existing
@@ -202,6 +224,38 @@ class HabitStateStore:
             return []
         raw = json.loads(archive_path.read_text(encoding="utf-8"))
         return list(raw.get("records", []))
+
+    def _consume_mobile_prev_day(self, state: HabitState) -> bool:
+        """Archive and credit a previous day stashed by mobile self-rollover."""
+        if not state.prev_day:
+            return False
+        prev_date_str = str(state.prev_day.get("logical_date", "")).strip()
+        if not prev_date_str:
+            state.prev_day = None
+            return True
+
+        prev_state = HabitState(
+            logical_date=prev_date_str,
+            completed_ids=list(dict.fromkeys(_normalize_id_list(state.prev_day.get("completed_ids")))),
+            streak_days=state.streak_days,
+            last_completed_date=state.last_completed_date,
+        )
+        self._recalculate_streak_for_today(prev_state)
+        self._append_to_archive(prev_state)
+
+        state.streak_days = prev_state.streak_days
+        state.last_completed_date = prev_state.last_completed_date
+        if state.last_completed_date:
+            gap_days = (
+                date.fromisoformat(state.logical_date) - date.fromisoformat(state.last_completed_date)
+            ).days
+            if gap_days > 1:
+                state.streak_days = 0
+        else:
+            state.streak_days = 0
+
+        state.prev_day = None
+        return True
 
     def _recalculate_streak_for_today(self, state: HabitState) -> None:
         today = date.fromisoformat(state.logical_date)
